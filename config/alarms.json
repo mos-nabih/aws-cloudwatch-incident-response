@@ -1,0 +1,25 @@
+{
+  "alarms": [
+    {
+      "name": "HighLatencyWarning",
+      "namespace": "AWS/ApplicationELB",
+      "metric": "TargetResponseTime",
+      "threshold": 1,
+      "severity": "warning"
+    },
+    {
+      "name": "HighErrorRateCritical",
+      "namespace": "AWS/ApplicationELB",
+      "metric": "HTTPCode_Target_5XX_Count",
+      "threshold": 5,
+      "severity": "critical"
+    },
+    {
+      "name": "HighCPUWarning",
+      "namespace": "AWS/EC2",
+      "metric": "CPUUtilization",
+      "threshold": 70,
+      "severity": "warning"
+    }
+  ]
+}

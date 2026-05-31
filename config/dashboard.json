@@ -1,0 +1,24 @@
+{
+  "note": "Terraform generates the deployed CloudWatch dashboard because ALB, target group, and EC2 dimensions are only known after apply.",
+  "standard_metrics": [
+    "AWS/ApplicationELB RequestCount",
+    "AWS/ApplicationELB HTTPCode_Target_5XX_Count",
+    "AWS/ApplicationELB TargetResponseTime",
+    "AWS/ApplicationELB HealthyHostCount",
+    "AWS/EC2 CPUUtilization",
+    "AWS/EC2 NetworkIn",
+    "AWS/EC2 NetworkOut"
+  ],
+  "custom_metrics": [
+    "CheckoutService CheckoutStartedCount",
+    "CheckoutService CheckoutSucceededCount",
+    "CheckoutService CheckoutFailedCount",
+    "CheckoutService PaymentDeclinedCount",
+    "CheckoutService CheckoutValue"
+  ],
+  "dimension_placeholders": {
+    "LoadBalancer": "REPLACED_BY_TERRAFORM_aws_lb.app.arn_suffix",
+    "TargetGroup": "REPLACED_BY_TERRAFORM_aws_lb_target_group.app.arn_suffix",
+    "InstanceId": "REPLACED_BY_TERRAFORM_aws_instance.app.id"
+  }
+}
