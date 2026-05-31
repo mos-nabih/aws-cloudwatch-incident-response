@@ -1,0 +1,599 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Checkout Service Latency Incident Postmortem</title>
+  <style>
+    @page { size: 13.333in 7.5in; margin: 0; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #111111;
+      color: #f8fafc;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.28;
+    }
+    .slide {
+      width: 13.333in;
+      height: 7.5in;
+      padding: 0.46in 0.6in;
+      background: #151515;
+      page-break-after: always;
+      break-after: page;
+      position: relative;
+      overflow: hidden;
+    }
+    .kicker {
+      color: #f87171;
+      font-size: 0.17in;
+      font-weight: 850;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 0.16in;
+    }
+    h1, h2, h3, p { margin: 0; letter-spacing: 0; }
+    h1 {
+      font-size: 0.68in;
+      line-height: 1.02;
+      max-width: 12in;
+    }
+    h2 {
+      font-size: 0.43in;
+      line-height: 1.08;
+      margin-bottom: 0.34in;
+      max-width: 12.4in;
+    }
+    h3 {
+      font-size: 0.21in;
+      margin-bottom: 0.1in;
+      color: #fff7ed;
+    }
+    p {
+      color: #cbd5e1;
+      font-size: 0.2in;
+      max-width: 11.4in;
+      margin-bottom: 0.18in;
+    }
+    ul {
+      margin: 0;
+      padding-left: 0.3in;
+      font-size: 0.2in;
+    }
+    li { margin: 0.08in 0; }
+    code {
+      color: #fecaca;
+      background: rgba(248,113,113,0.12);
+      border: 1px solid rgba(248,113,113,0.3);
+      border-radius: 0.06in;
+      padding: 0.035in 0.07in;
+      font-size: 0.18in;
+      font-family: "SFMono-Regular", Consolas, monospace;
+    }
+    .subtitle {
+      margin-top: 0.34in;
+      color: #d1d5db;
+      font-size: 0.25in;
+      max-width: 11in;
+    }
+    .footer {
+      position: absolute;
+      left: 0.6in;
+      right: 0.6in;
+      bottom: 0.34in;
+      display: flex;
+      justify-content: space-between;
+      color: #94a3b8;
+      font-size: 0.15in;
+    }
+    .accent { color: #f87171; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.28in; }
+    .grid.three { grid-template-columns: repeat(3, 1fr); }
+    .grid.four { grid-template-columns: repeat(4, 1fr); }
+    .grid.evidence { grid-template-columns: 0.85fr 1.15fr; align-items: stretch; }
+    .stack { display: grid; gap: 0.18in; }
+    .card {
+      background: #1b1b1b;
+      border: 1px solid #2c2c2c;
+      border-radius: 0.12in;
+      padding: 0.24in;
+      min-height: 1.35in;
+      box-shadow: 0 0.16in 0.42in rgba(0,0,0,0.32);
+    }
+    .metric {
+      font-size: 0.38in;
+      line-height: 1;
+      color: #f87171;
+      font-weight: 900;
+      margin-bottom: 0.1in;
+    }
+    .pill {
+      display: inline-block;
+      padding: 0.07in 0.13in;
+      border-radius: 10in;
+      color: #fecaca;
+      background: rgba(248,113,113,0.08);
+      border: 1px solid rgba(248,113,113,0.24);
+      font-size: 0.18in;
+      font-weight: 760;
+      margin: 0.04in 0.04in 0.04in 0;
+    }
+    .table {
+      width: 100%;
+      border-collapse: collapse;
+      overflow: hidden;
+      border-radius: 0.12in;
+      background: #181818;
+      border: 1px solid #2c2c2c;
+      font-size: 0.17in;
+    }
+    .table th, .table td {
+      padding: 0.14in 0.16in;
+      border-bottom: 1px solid #2a2a2a;
+      text-align: left;
+      vertical-align: top;
+    }
+    .table th {
+      color: #fecaca;
+      background: #261313;
+    }
+    .timeline {
+      position: relative;
+      margin-top: 0.2in;
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 0.16in;
+    }
+    .event {
+      background: #1b1b1b;
+      border: 1px solid #2c2c2c;
+      border-top: 0.07in solid #f87171;
+      border-radius: 0.12in;
+      padding: 0.18in;
+      min-height: 1.75in;
+    }
+    .event .time {
+      color: #fecaca;
+      font-size: 0.19in;
+      font-weight: 850;
+      margin-bottom: 0.08in;
+    }
+    .callout {
+      margin-top: 0.28in;
+      padding: 0.22in 0.28in;
+      border-left: 0.09in solid #f87171;
+      border-radius: 0.12in;
+      background: #261313;
+      color: #f8fafc;
+      font-size: 0.21in;
+      max-width: 12.4in;
+    }
+    .command {
+      font-family: "SFMono-Regular", Consolas, monospace;
+      white-space: pre-wrap;
+      color: #fecaca;
+      background: #101010;
+      border: 1px solid #2c2c2c;
+      border-radius: 0.12in;
+      padding: 0.22in;
+      font-size: 0.17in;
+      line-height: 1.55;
+    }
+    .command.compact {
+      font-size: 0.145in;
+      line-height: 1.38;
+      padding: 0.18in;
+    }
+    .diagram {
+      display: grid;
+      grid-template-columns: 1fr 0.24in 1fr 0.24in 1fr;
+      gap: 0.16in;
+      align-items: center;
+      margin-top: 0.18in;
+    }
+    .box {
+      background: #1b1b1b;
+      border: 1px solid #2c2c2c;
+      border-radius: 0.12in;
+      padding: 0.22in;
+      min-height: 1.65in;
+    }
+    .arrow {
+      text-align: center;
+      color: #f87171;
+      font-size: 0.4in;
+      font-weight: 900;
+    }
+    .screenshot {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: top left;
+      border: 1px solid rgba(248,113,113,0.34);
+      border-radius: 0.12in;
+      box-shadow: 0 0.14in 0.36in rgba(0,0,0,0.42);
+      background: #fff;
+    }
+    .screenshot.contain {
+      object-fit: contain;
+      background: #0f0f0f;
+    }
+    .screenshot-frame {
+      height: 3.9in;
+      overflow: hidden;
+      border-radius: 0.12in;
+    }
+    .screenshot-frame.short { height: 2.55in; }
+    .screenshot-frame.wide { height: 1.95in; }
+    .screenshot-frame.tall { height: 4.5in; }
+    .screenshot-frame.medium { height: 2.85in; }
+    @media screen {
+      html, body {
+        min-height: 100%;
+        overflow-x: hidden;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 18px;
+        padding: 0;
+        zoom: var(--screen-scale, 1);
+      }
+    }
+    @media print {
+      body {
+        background: #fff;
+      }
+    }
+  </style>
+</head>
+<body>
+  <section class="slide">
+    <h1>Micro-service <span class="accent">Observability</span></h1>
+    <p class="subtitle">Simulated incident postmortem.</p>
+    <div style="margin-top:0.52in">
+      <span class="pill">Date: 2026-05-29</span>
+      <span class="pill">Service: checkout-service</span>
+      <span class="pill">Severity: Warning</span>
+      <span class="pill">Primary symptom: high p95 latency</span>
+    </div>
+    <br>
+    <img class="screenshot" src="../screenshots/incident-screenshots/dashbaord-dark.png" alt="Dark CloudWatch dashboard showing incident latency spike">
+  </section>
+
+  <section class="slide">
+    <div class="kicker">Agenda</div>
+    <div class="grid">
+      <div class="card">
+        <h3>1. Business and system context</h3>
+        <ul>
+          <li>Use case and architecture</li>
+          <li>Checkout path and dependency model</li>
+          <li>Signals available before the incident</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>2. Incident walkthrough</h3>
+        <ul>
+          <li>How the incident was reproduced</li>
+          <li>How it was detected and investigated</li>
+          <li>Root cause, impact, and follow-up actions</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide">
+    <div class="kicker">Use Case</div>
+    <h2>Ecommerce company with external payment provider</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>Business scenario</h3>
+        <p>An e-commerce company runs a checkout service that accepts customer orders, validates payment details, and sends payment authorization requests to an external payment provider.</p>
+      </div>
+      <div class="card">
+        <h3>Why this matters</h3>
+                <p>If that provider slows down, customers can still browse the store, but checkout becomes delayed right at the point where revenue is supposed to be captured.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide">
+    <div class="kicker">System Design</div>
+    <h2>Checkout Service</h2>
+    <div class="diagram">
+      <div class="box"><h3>Traffic generator / users</h3><p>Calls checkout endpoints.</p></div>
+      <div class="arrow">→</div>
+      <div class="box"><h3>Application Load Balancer</h3><p>Publishes request count, status codes, target response time, target health.</p></div>
+      <div class="arrow">→</div>
+      <div class="box"><h3>EC2 (FastAPI) app</h3><p>Structured logs, custom checkout metrics.</p></div>
+    </div>
+    <div class="callout">Terraform creates and destroys the full stack: EC2, ALB, target group, IAM, CloudWatch dashboard, alarms, and SNS.</div>
+  </section>
+
+  <section class="slide">
+    <div class="kicker">Application Contract</div>
+    <h2>Endpoints and expected behavior</h2>
+    <table class="table">
+      <tr><th>Endpoint</th><th>Purpose</th><th>Normal response</th><th>Incident relevance</th></tr>
+      <tr><td><code>GET /health</code></td><td>Health check</td><td><code>200</code></td><td>ALB target health.</td></tr>
+      <tr><td><code>POST /checkout</code></td><td>Process checkout</td><td><code>200</code>, <code>400</code>, <code>402</code></td><td>Business metrics.</td></tr>
+      <tr><td><code>POST /checkout/simulate-latency</code></td><td>Controlled slow payment provider path</td><td><code>200</code> after delay</td><td>Main latency trigger.</td></tr>
+      <tr><td><code>POST /checkout/simulate-error</code></td><td>Controlled server-error path</td><td><code>500</code></td><td>Available for 5xx testing.</td></tr>
+    </table>
+  </section>
+
+  <section class="slide">
+    <div class="kicker">Observability Coverage</div>
+    <h2>Signals available before the incident</h2>
+    <div class="grid three">
+      <div class="card"><h3>Logs</h3><ul><li>JSON logs</li><li>Correlation IDs</li><li>Path/status/latency fields</li><li>INFO/WARNING/ERROR levels</li></ul></div>
+      <div class="card"><h3>Metrics</h3><ul><li>ALB request/error/latency</li><li>EC2 CPU</li><li>Agent memory/disk</li><li>Custom checkout metrics</li></ul></div>
+      <div class="card"><h3>Alerting</h3><ul><li>HighLatencyWarning</li><li>HighErrorRateCritical</li><li>HighCPUWarning</li><li>SNS email notification</li></ul></div>
+    </div>
+  </section>
+
+  <section class="slide">
+    <div class="kicker">Incident</div>
+    <h2>🔥 What happened?</h2>
+    <div class="grid four">
+      <div class="card"><div class="metric">12:31</div><h3>Incident began</h3><p>The latency spike started during the controlled rerun.</p></div>
+      <div class="card"><div class="metric">2.13s</div><h3>Peak ALB p95</h3><p>Load balancer response time crossed the 1 second threshold and peaked at 2.130s.</p></div>
+      <div class="card"><div class="metric">18</div><h3>Client timeouts</h3><p>Some requests timed out even though most degraded responses still returned <code>200</code>.</p></div>
+      <div class="card"><div class="metric">12:35</div><h3>Alarm fired</h3><p>CloudWatch moved <code>HighLatencyWarning</code> from <code>OK</code> to <code>ALARM</code>.</p></div>
+    </div>
+    <div class="callout">Reason: latency in the checkout path. The load balancer's p95 crossed 2 seconds while host resources stayed healthy.</div>
+  </section>
+
+  <section class="slide">
+    <div class="kicker">Timeline</div>
+    <h2>Timeline</h2>
+    <div class="timeline">
+      <div class="event"><div class="time">12:26-12:31</div><h3>Baseline</h3><p>Normal traffic.</p></div>
+      <div class="event"><div class="time">12:31:38</div><h3>Spike</h3><p>Slow path triggered.</p></div>
+      <div class="event"><div class="time">12:31-12:33</div><h3>Latency up</h3><p>ALB p95 above 2s.</p></div>
+      <div class="event"><div class="time">12:35-12:37</div><h3>Alarm</h3><p>ALARM, then OK.</p></div>
+      <div class="event"><div class="time">After alarm</div><h3>Logs</h3><p>Slow checkout confirmed.</p></div>
+    </div>
+  </section>
+
+  <section class="slide">
+    <div class="kicker">Detection</div>
+    <h2>How the issue was detected</h2>
+    <div class="grid evidence">
+      <div class="stack">
+        <div class="card">
+          <h3>Primary detection</h3>
+          <p><code>checkout-service-HighLatencyWarning</code></p>
+          <ul>
+            <li>Metric: <code>AWS/ApplicationELB TargetResponseTime</code></li>
+            <li>Statistic: p95</li>
+            <li>Threshold: greater than 1 second</li>
+            <li>Evaluation: 2 datapoints within 2 minutes</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Alarm reason</h3>
+          <p>Two datapoints crossed the threshold:</p>
+          <ul>
+            <li>2.079s at 12:31 UTC</li>
+            <li>2.094s at 12:32 UTC</li>
+          </ul>
+        </div>
+      </div>
+      <div class="screenshot-frame">
+        <img class="screenshot contain" src="../screenshots/incident-screenshots/alarm-high-latency-triggered.png" alt="Dark CloudWatch high latency alarm graph">
+      </div>
+    </div>
+  </section>
+
+  <section class="slide">
+    <div class="kicker">Investigation</div>
+    <h2>RED - method</h2>
+    <div class="grid evidence">
+      <table class="table">
+        <tr><th>RED Signal</th><th>Observation</th><th>Interpretation</th></tr>
+        <tr><td>Rate</td><td>Request traffic was present during the incident.</td><td>The service was receiving checkout traffic.</td></tr>
+        <tr><td>Errors</td><td>5xx errors stayed low while 18 client requests timed out.</td><td>The issue was not a broad application crash.</td></tr>
+        <tr><td>Duration</td><td>ALB p95 crossed 1 second and peaked at 2.13 seconds.</td><td>User-facing slowness was real and clearly visible in the primary latency signal.</td></tr>
+      </table>
+      <div class="screenshot-frame">
+        <img class="screenshot contain" src="../screenshots/incident-screenshots/golden-signals-dark.png" alt="Dark CloudWatch golden signals dashboard">
+      </div>
+    </div>
+  </section>
+
+  <section class="slide">
+    <div class="kicker">Investigation</div>
+    <h2>USE - method</h2>
+    <table class="table">
+      <tr><th>USE Signal</th><th>Observation</th><th>Interpretation</th></tr>
+      <tr><td>Utilization</td><td>CPU stayed well below the 70% warning threshold; memory and disk were steady.</td><td>The EC2 instance was not overloaded.</td></tr>
+      <tr><td>Saturation</td><td>Target health remained healthy.</td><td>ALB could still route to the app.</td></tr>
+      <tr><td>Errors</td><td>No host-level failure signal explained the latency.</td><td>Root cause likely lived in the checkout path.</td></tr>
+    </table>
+    <div class="screenshot-frame wide" style="margin-top:0.24in">
+      <img class="screenshot contain" src="../screenshots/incident-screenshots/resource-utilization-dark.png" alt="Dark CloudWatch resource utilization view">
+    </div>
+    <div class="callout">RED was bad but USE was normal, so the investigation moved away from EC2 saturation and toward dependency latency.</div>
+  </section>
+
+  <section class="slide">
+    <div class="kicker">Logs Analysis</div>
+    <h2>CloudWatch Logs confirmed the affected path</h2>
+    <div class="grid evidence">
+      <div class="card">
+        <h3>Query used</h3>
+        <pre class="command">fields @timestamp, level, correlation_id,
+  method, path, status_code, latency_ms
+| filter path = "/checkout/simulate-latency"
+| sort @timestamp asc
+| limit 20</pre>
+      </div>
+      <div class="screenshot-frame medium">
+        <img class="screenshot contain" src="../screenshots/incident-screenshots/logs-dark.png" alt="Dark CloudWatch Logs Insights latency query results">
+      </div>
+    </div>
+  </section>
+
+  <section class="slide">
+    <div class="kicker">Incident Runner</div>
+    <h2>How the incident was produced</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>Command used</h3>
+        <pre class="command compact">python3 scripts/run_incident.py \
+  --url http://checkout-service-237577303.us-east-1.elb.amazonaws.com \
+  --baseline-seconds 300 \
+  --incident-seconds 120 \
+  --recovery-seconds 300 \
+  --baseline-concurrency 2 \
+  --incident-concurrency 8 \
+  --baseline-interval 0.5 \
+  --incident-interval 0 \
+  --timeout 10</pre>
+      </div>
+      <div class="card">
+        <h3>CLI result summary</h3>
+        <pre class="command compact">Incident run started at 2026-05-29T12:26:37Z
+
+Starting baseline_before: duration=300s concurrency=2 interval=0.5s
+Finished baseline_before: requests=802 p95=272.16ms
+
+Starting incident_spike: duration=120s concurrency=8 interval=0.0s
+Finished incident_spike: requests=345 p95=10110.44ms
+
+Starting baseline_after: duration=300s concurrency=2 interval=0.5s
+Finished baseline_after: requests=786 p95=273.59ms
+</pre>
+      </div>
+    </div>
+    <div class="callout">The run produced the issue, confirming the behavior under the same conditions.</div>
+  </section>
+
+  <section class="slide">
+    <div class="kicker">5 Whys</div>
+    <h2>From symptom to root cause</h2>
+    <table class="table">
+      <tr><th>Why?</th><th>Answer</th></tr>
+      <tr><td>Why did users experience slow checkout?</td><td>Checkout requests took too long and some clients timed out waiting for a response.</td></tr>
+      <tr><td>Why did checkout requests take too long?</td><td>The checkout path waited on a slow payment provider call before returning.</td></tr>
+      <tr><td>Why did waiting on the payment provider hurt users so much?</td><td>The service kept requests open instead of failing fast or routing around the degraded dependency.</td></tr>
+      <tr><td>Why did the service keep waiting instead of failing fast or using a fallback?</td><td>Timeout budgets and degraded provider fallback handling were not implemented for this checkout path.</td></tr>
+      <tr><td>Why were timeout and fallback protections missing?</td><td>Detection was in place, but resilience controls for downstream dependency latency had not yet been added to the checkout flow.</td></tr>
+    </table>
+    <div class="callout">Root cause analysis: the incident exposed a resilience gap, not an observability gap. Monitoring caught the slowdown, but the checkout path still needed fail-fast and fallback behavior.</div>
+  </section>
+
+  <section class="slide">
+    <div class="kicker">Impact</div>
+    <h2>What users would have experienced</h2>
+    <div class="grid three">
+      <div class="card"><h3>User impact</h3><p>327 slow checkout requests completed, and 18 more timed out at the client.</p></div>
+      <div class="card"><h3>Business impact</h3><p>Slow checkout and timeout risk can reduce conversion even when infrastructure still looks mostly healthy.</p></div>
+    </div>
+    <div class="callout">Severity is <strong>warning</strong> here because, target health remained good and the main symptom was degraded checkout speed.</div>
+  </section>
+
+  <section class="slide">
+    <div class="kicker">Prevention</div>
+    <h2>Follow-up actions</h2>
+    <table class="table">
+      <tr><th>Action</th><th>Why</th><th>Owner / Priority</th></tr>
+      <tr><td>Provider timeout budgets</td><td>Fail fast instead of letting checkout hang.</td><td>Application / High</td></tr>
+      <tr><td>Payment provider latency metric</td><td>Separate internal app latency from downstream latency.</td><td>Observability / High</td></tr>
+      <tr><td>Fallback routing</td><td>Route around degraded provider integration.</td><td>Platform / Medium</td></tr>
+      <tr><td>Synthetic checkout canary</td><td>Catch checkout degradation before users do.</td><td>SRE / Medium</td></tr>
+      <tr><td>Runbook updates</td><td>Make mitigation repeatable for the next responder.</td><td>Service owner / Medium</td></tr>
+    </table>
+  </section>
+
+  <section class="slide">
+    <div class="kicker">What Went Well / What To Improve</div>
+    <h2>Postmortem reflection</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>What went well</h3>
+        <ul>
+          <li>Dashboard showed the latency symptom</li>
+          <li>Logs identified the exact route</li>
+          <li>Alarm and SNS notification worked</li>
+          <li>RED/USE narrowed the root cause quickly</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>What to improve</h3>
+        <ul>
+          <li>Add provider specific latency metrics</li>
+          <li>Add canary checks</li>
+          <li>Add HTTPS and autoscaling</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+
+  <section class="slide">
+    <div class="kicker">Business Observability</div>
+    <h2>Other business metrics</h2>
+    <div class="grid evidence">
+      <div class="card">
+        <h3>Business health metrics</h3>
+        <ul>
+          <li><code>CheckoutStartedCount</code></li>
+          <li><code>CheckoutSucceededCount</code></li>
+          <li><code>CheckoutFailedCount</code></li>
+          <li><code>PaymentDeclinedCount</code></li>
+          <li><code>CheckoutValue</code></li>
+        </ul>
+      </div>
+      <div class="screenshot-frame medium">
+        <img class="screenshot contain" src="../screenshots/incident-screenshots/buisness-metric-dark.png" alt="Dark business metrics dashboard">
+      </div>
+    </div>
+    <div class="callout">A checkout service can look healthy at the infrastructure layer while business outcomes are bad. Business metrics make that visible.</div>
+  </section>
+
+  <section class="slide">
+    <h1>Demo...</h1>
+  </section>
+
+  <section class="slide">
+    <h2>Challenges and Next Steps</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>Main challenges</h3>
+        <ul>
+          <li>Clean incident replay</li>
+          <li>Dependency vs app diagnosis</li>
+          <li>Business impact explanation</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Future improvements</h3>
+        <ul>
+          <li>OpenTelemetry for tracing</li>
+          <li>Provider specific metrics</li>
+          <li>Fail fast and fallback logic</li>
+        </ul>
+      </div>
+    </div>
+    <div class="callout">Next step: add OpenTelemetry traces, provider specific metrics, and stronger resilience in the checkout path.</div>
+  </section>
+
+  <section class="slide">
+    <h1>Questions?</h1>
+  </section>
+  <script>
+    function fitSlidesToChromeViewport() {
+      var slideWidth = 1280;
+      var scale = Math.min(1, document.documentElement.clientWidth / slideWidth);
+      document.documentElement.style.setProperty("--screen-scale", scale);
+    }
+    fitSlidesToChromeViewport();
+    window.addEventListener("resize", fitSlidesToChromeViewport);
+  </script>
+</body>
+</html>
